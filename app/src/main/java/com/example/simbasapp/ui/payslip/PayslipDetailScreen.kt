@@ -1,17 +1,14 @@
 package com.example.simbasapp.ui.payslip
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.simbasapp.data.Result
@@ -26,9 +23,9 @@ import com.example.simbasapp.utils.toRupiahFormat
 fun PayslipDetailScreen(
     payslipId: String,
     viewModel: PayslipViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToPdfPreview: (String) -> Unit = {}
 ) {
-    val context = LocalContext.current
     val detailState by viewModel.detailState.collectAsState()
 
     LaunchedEffect(payslipId) {
@@ -139,18 +136,15 @@ fun PayslipDetailScreen(
                         }
                     }
 
-                    if (slip.pdfUrl.isNotBlank()) {
-                        Button(
-                            onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(slip.pdfUrl))
-                                context.startActivity(intent)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Unduh Slip Gaji (PDF)")
-                        }
+                    Button(
+                        onClick = { onNavigateToPdfPreview(slip.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Preview & Bagikan Slip Gaji (PDF)")
                     }
                 }
             }

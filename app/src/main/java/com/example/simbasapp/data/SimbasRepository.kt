@@ -7,6 +7,7 @@ import com.example.simbasapp.data.remote.response.AttendanceCorrectionApprovalDe
 import com.example.simbasapp.data.remote.response.AttendanceCorrectionItem
 import com.example.simbasapp.data.remote.response.AttendanceItem
 import com.example.simbasapp.data.remote.response.HolidayItem
+import com.example.simbasapp.data.remote.response.HrPayrollPreview
 import com.example.simbasapp.data.remote.response.LeaveBalanceItem
 import com.example.simbasapp.data.remote.response.LeaveItem
 import com.example.simbasapp.data.remote.response.OfficeSettingsDto
@@ -479,10 +480,13 @@ class SimbasRepository private constructor(
         attachmentFile: File?
     ): Flow<Result<String>> = flow {
         emit(Result.Loading)
+        var uploadedPath: String? = null
         try {
             val userId = requireAuthenticatedUserId()
             val attachmentUrl = attachmentFile?.let { file ->
-                uploadAttachment(BUCKET_LEAVE_ATTACHMENTS, userId, file)
+                val uploaded = uploadAttachment(BUCKET_LEAVE_ATTACHMENTS, userId, file)
+                uploadedPath = uploaded.first
+                uploaded.second
             }
             supabase.postgrest.from(TABLE_ATTENDANCE_CORRECTIONS).insert(
                 CreateAttendanceCorrectionPayload(
@@ -497,6 +501,9 @@ class SimbasRepository private constructor(
             )
             emit(Result.Success("Pengajuan koreksi absen berhasil dikirim"))
         } catch (e: Exception) {
+            uploadedPath?.let { path ->
+                runCatching { supabase.storage.from(BUCKET_LEAVE_ATTACHMENTS).delete(path) }
+            }
             emit(Result.Error(parseErrorMessage(e)))
         } finally {
             attachmentFile?.let { file -> runCatching { file.delete() } }
@@ -745,10 +752,13 @@ class SimbasRepository private constructor(
         attachmentFile: File?
     ): Flow<Result<String>> = flow {
         emit(Result.Loading)
+        var uploadedPath: String? = null
         try {
             val userId = requireAuthenticatedUserId()
             val attachmentUrl = attachmentFile?.let { file ->
-                uploadAttachment(BUCKET_LEAVE_ATTACHMENTS, userId, file)
+                val uploaded = uploadAttachment(BUCKET_LEAVE_ATTACHMENTS, userId, file)
+                uploadedPath = uploaded.first
+                uploaded.second
             }
 
             supabase.postgrest.from(TABLE_LEAVES).insert(
@@ -763,6 +773,9 @@ class SimbasRepository private constructor(
             )
             emit(Result.Success("Pengajuan izin berhasil dikirim"))
         } catch (e: Exception) {
+            uploadedPath?.let { path ->
+                runCatching { supabase.storage.from(BUCKET_LEAVE_ATTACHMENTS).delete(path) }
+            }
             emit(Result.Error(parseErrorMessage(e)))
         } finally {
             attachmentFile?.let { file -> runCatching { file.delete() } }
@@ -993,6 +1006,120 @@ class SimbasRepository private constructor(
         }
     }.flowOn(Dispatchers.IO)
 
+    // --- Direktori Karyawan & Penerbitan Slip Gaji (HR) ---
+    fun getAllEmployees(): Flow<Result<List<ProfileDto>>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            val profiles = supabase.postgrest.from(TABLE_PROFILES)
+                .select {
+                    order(column = "name", order = Order.ASCENDING)
+                }
+                .decodeList<ProfileDto>()
+            emit(Result.Success(profiles))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun updateEmployeeProfileByHr(
+        targetUserId: String,
+        employeeCode: String?,
+        name: String,
+        department: String,
+        role: String,
+        baseSalary: Long,
+        defaultAllowances: Long
+    ): Flow<Result<String>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            supabase.postgrest.rpc(
+                function = "hr_update_employee_profile",
+                parameters = buildJsonObject {
+                    put("p_target_user_id", targetUserId)
+                    put("p_employee_code", employeeCode.orEmpty())
+                    put("p_name", name.trim())
+                    put("p_department", department.trim())
+                    put("p_role", role.trim().uppercase(Locale.US))
+                    put("p_base_salary", baseSalary)
+                    put("p_default_allowances", defaultAllowances)
+                }
+            )
+            emit(Result.Success("Data karyawan berhasil diperbarui"))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun getHrPayrollPreview(
+        targetUserId: String,
+        yearMonth: String
+    ): Flow<Result<HrPayrollPreview>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            val preview = supabase.postgrest.rpc(
+                function = "get_hr_payroll_preview",
+                parameters = buildJsonObject {
+                    put("p_user_id", targetUserId)
+                    put("p_year_month", yearMonth)
+                }
+            ).decodeSingle<HrPayrollPreview>()
+            emit(Result.Success(preview))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun issuePayslipByHr(
+        targetUserId: String,
+        periodLabel: String,
+        paymentDate: String,
+        baseSalary: Long,
+        allowances: Long,
+        overtimePay: Long,
+        deductions: Long,
+        taxPph21: Long
+    ): Flow<Result<String>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            supabase.postgrest.rpc(
+                function = "issue_payslip",
+                parameters = buildJsonObject {
+                    put("p_user_id", targetUserId)
+                    put("p_period_label", periodLabel.trim())
+                    put("p_payment_date", paymentDate.trim())
+                    put("p_base_salary", baseSalary)
+                    put("p_allowances", allowances)
+                    put("p_overtime_pay", overtimePay)
+                    put("p_deductions", deductions)
+                    put("p_tax_pph21", taxPph21)
+                }
+            )
+            emit(Result.Success("Slip gaji berhasil diterbitkan ke karyawan"))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun getAllIssuedPayslipsForHr(): Flow<Result<List<PayslipDetail>>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            val items = supabase.postgrest.from(TABLE_PAYSLIPS)
+                .select {
+                    order(column = "payment_date", order = Order.DESCENDING)
+                    limit(50)
+                }
+                .decodeList<PayslipDetail>()
+            emit(Result.Success(items))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
     // --- Pengajuan Lembur (Overtime) ---
     fun getMyOvertimes(): Flow<Result<List<OvertimeItem>>> = flow {
         emit(Result.Loading)
@@ -1018,10 +1145,13 @@ class SimbasRepository private constructor(
         attachmentFile: File?
     ): Flow<Result<String>> = flow {
         emit(Result.Loading)
+        var uploadedPath: String? = null
         try {
             val userId = requireAuthenticatedUserId()
             val attachmentUrl = attachmentFile?.let { file ->
-                uploadAttachment(BUCKET_CLAIM_ATTACHMENTS, userId, file)
+                val uploaded = uploadAttachment(BUCKET_CLAIM_ATTACHMENTS, userId, file)
+                uploadedPath = uploaded.first
+                uploaded.second
             }
             supabase.postgrest.from(TABLE_OVERTIMES).insert(
                 CreateOvertimePayload(
@@ -1035,6 +1165,9 @@ class SimbasRepository private constructor(
             )
             emit(Result.Success("Pengajuan lembur berhasil dikirim"))
         } catch (e: Exception) {
+            uploadedPath?.let { path ->
+                runCatching { supabase.storage.from(BUCKET_CLAIM_ATTACHMENTS).delete(path) }
+            }
             emit(Result.Error(parseErrorMessage(e)))
         } finally {
             attachmentFile?.let { file -> runCatching { file.delete() } }
@@ -1188,10 +1321,13 @@ class SimbasRepository private constructor(
         receiptFile: File?
     ): Flow<Result<String>> = flow {
         emit(Result.Loading)
+        var uploadedPath: String? = null
         try {
             val userId = requireAuthenticatedUserId()
             val receiptUrl = receiptFile?.let { file ->
-                uploadAttachment(BUCKET_CLAIM_ATTACHMENTS, userId, file)
+                val uploaded = uploadAttachment(BUCKET_CLAIM_ATTACHMENTS, userId, file)
+                uploadedPath = uploaded.first
+                uploaded.second
             }
             supabase.postgrest.from(TABLE_REIMBURSEMENTS).insert(
                 CreateReimbursementPayload(
@@ -1206,6 +1342,9 @@ class SimbasRepository private constructor(
             )
             emit(Result.Success("Pengajuan reimbursement berhasil dikirim"))
         } catch (e: Exception) {
+            uploadedPath?.let { path ->
+                runCatching { supabase.storage.from(BUCKET_CLAIM_ATTACHMENTS).delete(path) }
+            }
             emit(Result.Error(parseErrorMessage(e)))
         } finally {
             receiptFile?.let { file -> runCatching { file.delete() } }
@@ -1391,13 +1530,13 @@ class SimbasRepository private constructor(
         bucketName: String,
         userId: String,
         file: File
-    ): String {
+    ): Pair<String, String> {
         val storagePath = "$userId/${System.currentTimeMillis()}_${UUID.randomUUID()}.jpg"
         val bucket = supabase.storage.from(bucketName)
         bucket.upload(path = storagePath, data = file.readBytes()) {
             upsert = false
         }
-        return bucket.publicUrl(storagePath)
+        return storagePath to bucket.publicUrl(storagePath)
     }
 
     private suspend fun resolveAllowedApplicantIds(userId: String): Set<String> {

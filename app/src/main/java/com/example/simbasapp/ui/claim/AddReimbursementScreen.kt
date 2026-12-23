@@ -186,7 +186,7 @@ fun AddReimbursementScreen(
                 ) {
                     Icon(Icons.Default.AttachFile, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Unggah Foto Struk / Nota (Opsional)")
+                    Text("Unggah Foto Struk / Nota (Wajib)")
                 }
             } else {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -220,10 +220,11 @@ fun AddReimbursementScreen(
             Button(
                 onClick = {
                     val amount = parsedAmount ?: return@Button
+                    val uri = receiptUri ?: return@Button
                     scope.launch {
                         isPreparingReceipt = true
                         try {
-                            val file = receiptUri?.let { prepareCompressedImageFile(context, it) }
+                            val file = prepareCompressedImageFile(context, uri)
                             viewModel.submitReimbursement(
                                 expenseDate = expenseDate.trim(),
                                 category = selectedCategory,
@@ -247,7 +248,8 @@ fun AddReimbursementScreen(
                     expenseDate.isNotBlank() &&
                     title.isNotBlank() &&
                     parsedAmount != null &&
-                    description.isNotBlank(),
+                    description.isNotBlank() &&
+                    receiptUri != null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp)

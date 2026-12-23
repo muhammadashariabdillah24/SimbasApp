@@ -10,6 +10,7 @@ import com.example.simbasapp.ui.claim.ClaimViewModel
 import com.example.simbasapp.ui.correction.AttendanceCorrectionViewModel
 import com.example.simbasapp.ui.holiday.HolidayViewModel
 import com.example.simbasapp.ui.home.HomeViewModel
+import com.example.simbasapp.ui.hr.HrManagementViewModel
 import com.example.simbasapp.ui.leave.LeaveViewModel
 import com.example.simbasapp.ui.login.LoginViewModel
 import com.example.simbasapp.ui.payslip.PayslipViewModel
@@ -34,6 +35,7 @@ class ViewModelFactory private constructor(
             modelClass.isAssignableFrom(AttendanceCorrectionViewModel::class.java) -> AttendanceCorrectionViewModel(repository) as T
             modelClass.isAssignableFrom(HolidayViewModel::class.java) -> HolidayViewModel(repository) as T
             modelClass.isAssignableFrom(ClaimViewModel::class.java) -> ClaimViewModel(repository) as T
+            modelClass.isAssignableFrom(HrManagementViewModel::class.java) -> HrManagementViewModel(repository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

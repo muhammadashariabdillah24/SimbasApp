@@ -11,5 +11,7 @@ data class ProfileDto(
     @SerialName("email") val email: String,
     @SerialName("department") val department: String,
     @SerialName("role") val role: String,
-    @SerialName("avatar_url") val avatarUrl: String? = null
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("base_salary") val baseSalary: Long = 0L,
+    @SerialName("default_allowances") val defaultAllowances: Long = 0L
 )

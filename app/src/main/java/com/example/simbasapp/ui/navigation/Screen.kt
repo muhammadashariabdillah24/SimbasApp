@@ -35,4 +35,12 @@ sealed class Screen(val route: String) {
         fun createRoute(payslipId: String) = "payslip_detail/$payslipId"
     }
     data object Settings : Screen("settings")
+    data object PayslipPdfViewer : Screen("payslip_pdf_viewer/{payslipId}") {
+        fun createRoute(payslipId: String) = "payslip_pdf_viewer/$payslipId"
+    }
+    data object EmployeeDirectory : Screen("employee_directory")
+    data object HrPayrollIssue : Screen("hr_payroll_issue?employeeId={employeeId}") {
+        fun createRoute(employeeId: String = "") =
+            if (employeeId.isBlank()) "hr_payroll_issue" else "hr_payroll_issue?employeeId=$employeeId"
+    }
 }

@@ -57,12 +57,19 @@ fun AddOvertimeScreen(
 
     var overtimeDate by remember { mutableStateOf("") }
     var startTime by remember { mutableStateOf(appSettings.workEndTime) }
+    var hasUserEditedStartTime by remember { mutableStateOf(false) }
     var endTime by remember { mutableStateOf("20:00") }
     var reason by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<Uri?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     var activeTimeTarget by remember { mutableStateOf<OvertimeTimeTarget?>(null) }
     var isPreparingAttachment by remember { mutableStateOf(false) }
+
+    LaunchedEffect(appSettings.workEndTime) {
+        if (!hasUserEditedStartTime && appSettings.workEndTime.isNotBlank()) {
+            startTime = appSettings.workEndTime
+        }
+    }
 
     val durationMinutes = remember(startTime, endTime) {
         calculateOvertimeMinutes(startTime, endTime)
@@ -140,7 +147,12 @@ fun AddOvertimeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     val formatted = formatTimeHHmm(timePickerState.hour, timePickerState.minute)
-                    if (target == OvertimeTimeTarget.START) startTime = formatted else endTime = formatted
+                    if (target == OvertimeTimeTarget.START) {
+                        startTime = formatted
+                        hasUserEditedStartTime = true
+                    } else {
+                        endTime = formatted
+                    }
                     activeTimeTarget = null
                 }) { Text("Pilih") }
             },

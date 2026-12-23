@@ -35,11 +35,14 @@ import com.example.simbasapp.ui.correction.AttendanceCorrectionListScreen
 import com.example.simbasapp.ui.holiday.HolidayCalendarScreen
 import com.example.simbasapp.ui.home.AttendanceDetailScreen
 import com.example.simbasapp.ui.home.HomeScreen
+import com.example.simbasapp.ui.hr.EmployeeDirectoryScreen
+import com.example.simbasapp.ui.hr.HrPayrollIssueScreen
 import com.example.simbasapp.ui.leave.AddLeaveScreen
 import com.example.simbasapp.ui.leave.LeaveListScreen
 import com.example.simbasapp.ui.login.LoginScreen
 import com.example.simbasapp.ui.payslip.PayslipDetailScreen
 import com.example.simbasapp.ui.payslip.PayslipListScreen
+import com.example.simbasapp.ui.payslip.PayslipPdfViewerScreen
 import com.example.simbasapp.ui.settings.SettingsScreen
 import com.example.simbasapp.ui.team.TeamAttendanceScreen
 
@@ -138,7 +141,36 @@ fun SimbasNavGraph(
                     },
                     onNavigateToClaimList = {
                         navController.navigate(Screen.ClaimList.route)
+                    },
+                    onNavigateToEmployeeDirectory = {
+                        navController.navigate(Screen.EmployeeDirectory.route)
+                    },
+                    onNavigateToHrPayrollIssue = {
+                        navController.navigate(Screen.HrPayrollIssue.createRoute())
                     }
+                )
+            }
+            composable(Screen.EmployeeDirectory.route) {
+                EmployeeDirectoryScreen(
+                    viewModel = viewModel(factory = factory),
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToIssuePayslip = { employeeId ->
+                        navController.navigate(Screen.HrPayrollIssue.createRoute(employeeId))
+                    }
+                )
+            }
+            composable(
+                route = Screen.HrPayrollIssue.route,
+                arguments = listOf(navArgument("employeeId") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                })
+            ) { backStackEntry ->
+                val employeeId = backStackEntry.arguments?.getString("employeeId") ?: ""
+                HrPayrollIssueScreen(
+                    viewModel = viewModel(factory = factory),
+                    initialEmployeeId = employeeId,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
             composable(Screen.ClaimList.route) {
@@ -300,6 +332,20 @@ fun SimbasNavGraph(
             ) { backStackEntry ->
                 val payslipId = backStackEntry.arguments?.getString("payslipId") ?: ""
                 PayslipDetailScreen(
+                    payslipId = payslipId,
+                    viewModel = viewModel(factory = factory),
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToPdfPreview = { id ->
+                        navController.navigate(Screen.PayslipPdfViewer.createRoute(id))
+                    }
+                )
+            }
+            composable(
+                route = Screen.PayslipPdfViewer.route,
+                arguments = listOf(navArgument("payslipId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val payslipId = backStackEntry.arguments?.getString("payslipId") ?: ""
+                PayslipPdfViewerScreen(
                     payslipId = payslipId,
                     viewModel = viewModel(factory = factory),
                     onNavigateBack = { navController.popBackStack() }

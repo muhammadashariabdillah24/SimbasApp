@@ -1,22 +1,29 @@
 package com.example.simbasapp.ui.claim
 
 import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.simbasapp.data.Result
 import com.example.simbasapp.data.remote.response.OvertimeItem
 import com.example.simbasapp.data.remote.response.ReimbursementItem
@@ -31,6 +38,13 @@ import com.example.simbasapp.utils.toRupiahFormat
 private sealed interface CancelClaimTarget {
     data class Overtime(val item: OvertimeItem) : CancelClaimTarget
     data class Reimbursement(val item: ReimbursementItem) : CancelClaimTarget
+}
+
+private enum class ClaimStatusFilter(val label: String, val code: String?) {
+    ALL("Semua", null),
+    PENDING("Menunggu", "PENDING"),
+    APPROVED("Disetujui", "APPROVED"),
+    REJECTED("Ditolak", "REJECTED")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -49,6 +63,8 @@ fun ClaimListScreen(
     val cancelState by viewModel.cancelState.collectAsState()
 
     var cancelTarget by remember { mutableStateOf<CancelClaimTarget?>(null) }
+    var statusFilter by remember { mutableStateOf(ClaimStatusFilter.ALL) }
+    var previewAttachment by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.loadAll(manual = false)
@@ -66,6 +82,29 @@ fun ClaimListScreen(
             }
             else -> Unit
         }
+    }
+
+    previewAttachment?.let { (title, imageUrl) ->
+        AlertDialog(
+            onDismissRequest = { previewAttachment = null },
+            title = { Text(title) },
+            text = {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 380.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { previewAttachment = null }) {
+                    Text("Tutup")
+                }
+            }
+        )
     }
 
     cancelTarget?.let { target ->
@@ -164,6 +203,22 @@ fun ClaimListScreen(
                 )
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ClaimStatusFilter.entries.forEach { filter ->
+                    FilterChip(
+                        selected = statusFilter == filter,
+                        onClick = { statusFilter = filter },
+                        label = { Text(filter.label) }
+                    )
+                }
+            }
+
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = { viewModel.loadAll(manual = true) },
@@ -185,11 +240,16 @@ fun ClaimListScreen(
                                 val pendingCount = remember(state.data) {
                                     state.data.count { it.status.equals("PENDING", true) }
                                 }
+                                val filteredItems = remember(state.data, statusFilter) {
+                                    statusFilter.code?.let { code ->
+                                        state.data.filter { it.status.equals(code, ignoreCase = true) }
+                                    } ?: state.data
+                                }
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
-                                    contentPadding = PaddingValues(vertical = 12.dp),
+                                    contentPadding = PaddingValues(bottom = 80.dp, top = 4.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     item {
@@ -199,15 +259,21 @@ fun ClaimListScreen(
                                             subtitle = "$pendingCount pengajuan menunggu • Otomatis masuk ke komponen Lembur slip gaji"
                                         )
                                     }
-                                    if (state.data.isEmpty()) {
+                                    if (filteredItems.isEmpty()) {
                                         item {
-                                            EmptyClaimMessage("Belum ada pengajuan lembur.")
+                                            EmptyClaimMessage(
+                                                if (state.data.isEmpty()) "Belum ada pengajuan lembur."
+                                                else "Tidak ada pengajuan lembur dengan status ${statusFilter.label}."
+                                            )
                                         }
                                     } else {
-                                        items(state.data, key = { it.id }) { item ->
+                                        items(filteredItems, key = { it.id }) { item ->
                                             OvertimeHistoryCard(
                                                 item = item,
                                                 isCancelling = cancelState is Result.Loading,
+                                                onViewAttachment = { url ->
+                                                    previewAttachment = "Bukti Lembur (${item.overtimeDate.toFormattedDate()})" to url
+                                                },
                                                 onCancel = { cancelTarget = CancelClaimTarget.Overtime(item) }
                                             )
                                         }
@@ -231,11 +297,16 @@ fun ClaimListScreen(
                                 val pendingCount = remember(state.data) {
                                     state.data.count { it.status.equals("PENDING", true) }
                                 }
+                                val filteredItems = remember(state.data, statusFilter) {
+                                    statusFilter.code?.let { code ->
+                                        state.data.filter { it.status.equals(code, ignoreCase = true) }
+                                    } ?: state.data
+                                }
                                 LazyColumn(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(horizontal = 16.dp),
-                                    contentPadding = PaddingValues(vertical = 12.dp),
+                                    contentPadding = PaddingValues(bottom = 80.dp, top = 4.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     item {
@@ -245,15 +316,21 @@ fun ClaimListScreen(
                                             subtitle = "$pendingCount klaim menunggu • Otomatis masuk ke Tunjangan slip gaji"
                                         )
                                     }
-                                    if (state.data.isEmpty()) {
+                                    if (filteredItems.isEmpty()) {
                                         item {
-                                            EmptyClaimMessage("Belum ada pengajuan reimbursement.")
+                                            EmptyClaimMessage(
+                                                if (state.data.isEmpty()) "Belum ada pengajuan reimbursement."
+                                                else "Tidak ada reimbursement dengan status ${statusFilter.label}."
+                                            )
                                         }
                                     } else {
-                                        items(state.data, key = { it.id }) { item ->
+                                        items(filteredItems, key = { it.id }) { item ->
                                             ReimbursementHistoryCard(
                                                 item = item,
                                                 isCancelling = cancelState is Result.Loading,
+                                                onViewAttachment = { url ->
+                                                    previewAttachment = "Struk: ${item.title}" to url
+                                                },
                                                 onCancel = { cancelTarget = CancelClaimTarget.Reimbursement(item) }
                                             )
                                         }
@@ -321,6 +398,7 @@ private fun EmptyClaimMessage(text: String) {
 private fun OvertimeHistoryCard(
     item: OvertimeItem,
     isCancelling: Boolean,
+    onViewAttachment: (String) -> Unit,
     onCancel: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -364,19 +442,38 @@ private fun OvertimeHistoryCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            if (item.status.equals("PENDING", ignoreCase = true)) {
+            val hasAttachment = !item.attachmentUrl.isNullOrBlank()
+            val isPending = item.status.equals("PENDING", ignoreCase = true)
+            if (hasAttachment || isPending) {
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onCancel,
-                    enabled = !isCancelling,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Batalkan Pengajuan")
+                    if (hasAttachment) {
+                        OutlinedButton(
+                            onClick = { onViewAttachment(item.attachmentUrl!!) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Bukti")
+                        }
+                    }
+                    if (isPending) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            enabled = !isCancelling,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Batalkan")
+                        }
+                    }
                 }
             }
         }
@@ -387,6 +484,7 @@ private fun OvertimeHistoryCard(
 private fun ReimbursementHistoryCard(
     item: ReimbursementItem,
     isCancelling: Boolean,
+    onViewAttachment: (String) -> Unit,
     onCancel: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -431,19 +529,38 @@ private fun ReimbursementHistoryCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            if (item.status.equals("PENDING", ignoreCase = true)) {
+            val hasReceipt = !item.receiptUrl.isNullOrBlank()
+            val isPending = item.status.equals("PENDING", ignoreCase = true)
+            if (hasReceipt || isPending) {
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onCancel,
-                    enabled = !isCancelling,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Batalkan Pengajuan")
+                    if (hasReceipt) {
+                        OutlinedButton(
+                            onClick = { onViewAttachment(item.receiptUrl!!) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Struk")
+                        }
+                    }
+                    if (isPending) {
+                        OutlinedButton(
+                            onClick = onCancel,
+                            enabled = !isCancelling,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Batalkan")
+                        }
+                    }
                 }
             }
         }
