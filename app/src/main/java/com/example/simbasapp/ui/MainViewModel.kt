@@ -25,9 +25,4 @@ class MainViewModel(private val repository: SimbasRepository) : ViewModel() {
         )
 
     val appSettings: StateFlow<AppSettings> = repository.getAppSettings()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = AppSettings()
-        )
 }

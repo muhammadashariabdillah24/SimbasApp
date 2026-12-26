@@ -10,17 +10,17 @@ import io.github.jan.supabase.storage.Storage
 import kotlinx.serialization.json.Json
 
 object SupabaseClientProvider {
+    internal val supabaseJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
+
     val client: SupabaseClient by lazy {
         createSupabaseClient(
             supabaseUrl = BuildConfig.SUPABASE_URL,
             supabaseKey = BuildConfig.SUPABASE_PUBLISHABLE_KEY
         ) {
-            defaultSerializer = KotlinXSerializer(
-                Json {
-                    ignoreUnknownKeys = true
-                    encodeDefaults = false
-                }
-            )
+            defaultSerializer = KotlinXSerializer(supabaseJson)
             install(Auth) {
                 alwaysAutoRefresh = true
                 autoLoadFromStorage = true

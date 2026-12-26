@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.example.simbasapp.data.SimbasRepository
 import com.example.simbasapp.di.Injection
+import com.example.simbasapp.ui.announcement.AnnouncementViewModel
 import com.example.simbasapp.ui.approval.ApprovalViewModel
 import com.example.simbasapp.ui.claim.ClaimViewModel
 import com.example.simbasapp.ui.correction.AttendanceCorrectionViewModel
@@ -36,6 +37,7 @@ class ViewModelFactory private constructor(
             modelClass.isAssignableFrom(HolidayViewModel::class.java) -> HolidayViewModel(repository) as T
             modelClass.isAssignableFrom(ClaimViewModel::class.java) -> ClaimViewModel(repository) as T
             modelClass.isAssignableFrom(HrManagementViewModel::class.java) -> HrManagementViewModel(repository) as T
+            modelClass.isAssignableFrom(AnnouncementViewModel::class.java) -> AnnouncementViewModel(repository) as T
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }
     }

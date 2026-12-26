@@ -2,6 +2,7 @@ package com.example.simbasapp.data
 
 import com.example.simbasapp.data.model.AppSettings
 import com.example.simbasapp.data.model.UserModel
+import com.example.simbasapp.data.remote.response.AnnouncementItem
 import com.example.simbasapp.data.remote.response.ApprovalDetail
 import com.example.simbasapp.data.remote.response.AttendanceCorrectionApprovalDetail
 import com.example.simbasapp.data.remote.response.AttendanceCorrectionItem
@@ -34,12 +35,18 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
@@ -53,63 +60,76 @@ class SimbasRepository private constructor(
 ) {
     private val _userSession = MutableStateFlow<UserModel?>(null)
     private val _appSettings = MutableStateFlow(AppSettings())
+    private val settingsMutex = Mutex()
 
     // --- Pengaturan Aplikasi (PostgreSQL: office_settings & user_settings) ---
-    fun getAppSettings(): Flow<AppSettings> = _appSettings.asStateFlow()
+    fun getAppSettings(): StateFlow<AppSettings> = _appSettings.asStateFlow()
 
     suspend fun refreshAppSettings() {
         val userId = supabase.auth.currentUserOrNull()?.id
             ?: supabase.auth.currentSessionOrNull()?.user?.id
             ?: return
 
-        val current = _appSettings.value
-        val office = runCatching {
-            withContext(Dispatchers.IO) {
-                supabase.postgrest.from(TABLE_OFFICE_SETTINGS)
-                    .select {
-                        filter { eq("id", 1) }
-                        limit(1)
-                    }
-                    .decodeSingleOrNull<OfficeSettingsDto>()
-            }
-        }.getOrNull()
+        settingsMutex.withLock {
+            val current = _appSettings.value
+            val office = runCatching {
+                withContext(Dispatchers.IO) {
+                    supabase.postgrest.from(TABLE_OFFICE_SETTINGS)
+                        .select {
+                            filter { eq("id", 1) }
+                            limit(1)
+                        }
+                        .decodeSingleOrNull<OfficeSettingsDto>()
+                }
+            }.getOrNull()
 
-        val userPref = runCatching {
-            withContext(Dispatchers.IO) {
-                supabase.postgrest.from(TABLE_USER_SETTINGS)
-                    .select {
-                        filter { eq("user_id", userId) }
-                        limit(1)
-                    }
-                    .decodeSingleOrNull<UserSettingsDto>()
-            }
-        }.getOrNull()
+            val userPref = runCatching {
+                withContext(Dispatchers.IO) {
+                    supabase.postgrest.from(TABLE_USER_SETTINGS)
+                        .select {
+                            filter { eq("user_id", userId) }
+                            limit(1)
+                        }
+                        .decodeSingleOrNull<UserSettingsDto>()
+                }
+            }.getOrNull()
 
-        _appSettings.value = AppSettings(
-            reminderEnabled = userPref?.reminderEnabled ?: current.reminderEnabled,
-            geofenceEnabled = office?.geofenceEnabled ?: current.geofenceEnabled,
-            officeName = office?.officeName ?: current.officeName,
-            officeLatitude = office?.latitude ?: current.officeLatitude,
-            officeLongitude = office?.longitude ?: current.officeLongitude,
-            officeRadiusMeters = office?.radiusMeters ?: current.officeRadiusMeters,
-            workStartTime = office?.workStartTime ?: current.workStartTime,
-            workEndTime = office?.workEndTime ?: current.workEndTime,
-            lateToleranceMinutes = office?.lateToleranceMinutes ?: current.lateToleranceMinutes,
-            overtimeHourlyRate = office?.overtimeHourlyRate ?: current.overtimeHourlyRate
-        )
+            _appSettings.value = AppSettings(
+                reminderEnabled = userPref?.reminderEnabled ?: current.reminderEnabled,
+                geofenceEnabled = office?.geofenceEnabled ?: current.geofenceEnabled,
+                officeName = office?.officeName ?: current.officeName,
+                officeLatitude = office?.latitude ?: current.officeLatitude,
+                officeLongitude = office?.longitude ?: current.officeLongitude,
+                officeRadiusMeters = office?.radiusMeters ?: current.officeRadiusMeters,
+                workStartTime = office?.workStartTime ?: current.workStartTime,
+                workEndTime = office?.workEndTime ?: current.workEndTime,
+                lateToleranceMinutes = office?.lateToleranceMinutes ?: current.lateToleranceMinutes,
+                overtimeHourlyRate = office?.overtimeHourlyRate ?: current.overtimeHourlyRate
+            )
+        }
     }
 
     fun setReminderEnabled(enabled: Boolean): Flow<Result<String>> = flow {
         emit(Result.Loading)
         try {
             val userId = requireAuthenticatedUserId()
-            supabase.postgrest.from(TABLE_USER_SETTINGS).upsert(
-                UserSettingsDto(
-                    userId = userId,
-                    reminderEnabled = enabled
-                )
-            )
-            _appSettings.value = _appSettings.value.copy(reminderEnabled = enabled)
+            withContext(NonCancellable + Dispatchers.IO) {
+                settingsMutex.withLock {
+                    val previous = _appSettings.value
+                    _appSettings.value = previous.copy(reminderEnabled = enabled)
+                    try {
+                        supabase.postgrest.from(TABLE_USER_SETTINGS).upsert(
+                            UserSettingsDto(
+                                userId = userId,
+                                reminderEnabled = enabled
+                            )
+                        )
+                    } catch (e: Exception) {
+                        _appSettings.value = previous
+                        throw e
+                    }
+                }
+            }
             emit(
                 Result.Success(
                     if (enabled) "Pengingat absensi diaktifkan" else "Pengingat absensi dinonaktifkan"
@@ -124,8 +144,9 @@ class SimbasRepository private constructor(
         emit(Result.Loading)
         try {
             val userId = requireAuthenticatedUserId()
-            val updated = _appSettings.value.copy(geofenceEnabled = enabled)
-            upsertOfficeSettings(userId, updated)
+            upsertOfficeSettings(userId) { current ->
+                current.copy(geofenceEnabled = enabled)
+            }
             emit(
                 Result.Success(
                     if (enabled) "Validasi radius kantor diaktifkan" else "Mode WFA (bebas lokasi) diaktifkan"
@@ -145,13 +166,14 @@ class SimbasRepository private constructor(
         emit(Result.Loading)
         try {
             val userId = requireAuthenticatedUserId()
-            val updated = _appSettings.value.copy(
-                officeName = name,
-                officeLatitude = latitude,
-                officeLongitude = longitude,
-                officeRadiusMeters = radiusMeters
-            )
-            upsertOfficeSettings(userId, updated)
+            upsertOfficeSettings(userId) { current ->
+                current.copy(
+                    officeName = name,
+                    officeLatitude = latitude,
+                    officeLongitude = longitude,
+                    officeRadiusMeters = radiusMeters
+                )
+            }
             emit(Result.Success("Titik kantor berhasil disimpan ke server"))
         } catch (e: Exception) {
             emit(Result.Error(parseErrorMessage(e)))
@@ -175,14 +197,15 @@ class SimbasRepository private constructor(
             require(lateToleranceMinutes in 0..180) { "Toleransi keterlambatan harus antara 0 hingga 180 menit." }
 
             val userId = requireAuthenticatedUserId()
-            val updated = _appSettings.value.copy(
-                officeName = trimmedName,
-                officeRadiusMeters = radiusMeters,
-                workStartTime = workStartTime.trim(),
-                workEndTime = workEndTime.trim(),
-                lateToleranceMinutes = lateToleranceMinutes
-            )
-            upsertOfficeSettings(userId, updated)
+            upsertOfficeSettings(userId) { current ->
+                current.copy(
+                    officeName = trimmedName,
+                    officeRadiusMeters = radiusMeters,
+                    workStartTime = workStartTime.trim(),
+                    workEndTime = workEndTime.trim(),
+                    lateToleranceMinutes = lateToleranceMinutes
+                )
+            }
             emit(Result.Success("Pengaturan geofence & jam kerja disimpan ke server"))
         } catch (e: Exception) {
             emit(Result.Error(parseErrorMessage(e)))
@@ -191,24 +214,35 @@ class SimbasRepository private constructor(
 
     private suspend fun upsertOfficeSettings(
         userId: String,
-        updated: AppSettings
+        transform: (AppSettings) -> AppSettings
     ) {
-        supabase.postgrest.from(TABLE_OFFICE_SETTINGS).upsert(
-            OfficeSettingsDto(
-                id = 1,
-                officeName = updated.officeName,
-                latitude = updated.officeLatitude,
-                longitude = updated.officeLongitude,
-                radiusMeters = updated.officeRadiusMeters,
-                geofenceEnabled = updated.geofenceEnabled,
-                workStartTime = updated.workStartTime,
-                workEndTime = updated.workEndTime,
-                lateToleranceMinutes = updated.lateToleranceMinutes,
-                overtimeHourlyRate = updated.overtimeHourlyRate,
-                updatedBy = userId
-            )
-        )
-        _appSettings.value = updated
+        withContext(NonCancellable + Dispatchers.IO) {
+            settingsMutex.withLock {
+                val previous = _appSettings.value
+                val updated = transform(previous)
+                _appSettings.value = updated
+                try {
+                    supabase.postgrest.from(TABLE_OFFICE_SETTINGS).upsert(
+                        OfficeSettingsDto(
+                            id = 1,
+                            officeName = updated.officeName,
+                            latitude = updated.officeLatitude,
+                            longitude = updated.officeLongitude,
+                            radiusMeters = updated.officeRadiusMeters,
+                            geofenceEnabled = updated.geofenceEnabled,
+                            workStartTime = updated.workStartTime,
+                            workEndTime = updated.workEndTime,
+                            lateToleranceMinutes = updated.lateToleranceMinutes,
+                            overtimeHourlyRate = updated.overtimeHourlyRate,
+                            updatedBy = userId
+                        )
+                    )
+                } catch (e: Exception) {
+                    _appSettings.value = previous
+                    throw e
+                }
+            }
+        }
     }
 
     // --- Sesi Pengguna & Profil (Supabase Auth + PostgreSQL profiles) ---
@@ -1526,6 +1560,122 @@ class SimbasRepository private constructor(
         }
     }.flowOn(Dispatchers.IO)
 
+    // --- Pengumuman Perusahaan ---
+    fun getActiveAnnouncements(limitCount: Int = 5): Flow<Result<List<AnnouncementItem>>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            val items = supabase.postgrest.from(TABLE_ANNOUNCEMENTS)
+                .select {
+                    filter {
+                        eq("is_active", true)
+                    }
+                    order(column = "is_pinned", order = Order.DESCENDING)
+                    order(column = "created_at", order = Order.DESCENDING)
+                    limit(limitCount.toLong())
+                }
+                .decodeList<AnnouncementItem>()
+            emit(Result.Success(items))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun getAllAnnouncements(category: String? = null): Flow<Result<List<AnnouncementItem>>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            val normalizedCategory = category?.trim()?.uppercase(Locale.US)?.takeIf {
+                it.isNotEmpty() && it != "ALL"
+            }
+            val items = supabase.postgrest.from(TABLE_ANNOUNCEMENTS)
+                .select {
+                    if (normalizedCategory != null) {
+                        filter {
+                            eq("category", normalizedCategory)
+                        }
+                    }
+                    order(column = "is_active", order = Order.DESCENDING)
+                    order(column = "is_pinned", order = Order.DESCENDING)
+                    order(column = "created_at", order = Order.DESCENDING)
+                    limit(50)
+                }
+                .decodeList<AnnouncementItem>()
+            emit(Result.Success(items))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun createAnnouncement(
+        title: String,
+        content: String,
+        category: String,
+        isPinned: Boolean
+    ): Flow<Result<String>> = flow {
+        emit(Result.Loading)
+        try {
+            val trimmedTitle = title.trim()
+            val trimmedContent = content.trim()
+            require(trimmedTitle.length in 3..140) { "Judul pengumuman harus antara 3 hingga 140 karakter." }
+            require(trimmedContent.length >= 5) { "Isi pengumuman minimal 5 karakter." }
+
+            val userId = requireAuthenticatedUserId()
+            supabase.postgrest.from(TABLE_ANNOUNCEMENTS).insert(
+                CreateAnnouncementPayload(
+                    title = trimmedTitle,
+                    content = trimmedContent,
+                    category = category.trim().uppercase(Locale.US),
+                    isPinned = isPinned,
+                    isActive = true,
+                    createdBy = userId
+                )
+            )
+            emit(Result.Success("Pengumuman berhasil dipublikasikan"))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun updateAnnouncementStatus(
+        announcementId: String,
+        isPinned: Boolean,
+        isActive: Boolean
+    ): Flow<Result<String>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            supabase.postgrest.from(TABLE_ANNOUNCEMENTS).update(
+                UpdateAnnouncementStatusPayload(
+                    isPinned = isPinned,
+                    isActive = isActive
+                )
+            ) {
+                filter {
+                    eq("id", announcementId)
+                }
+            }
+            emit(Result.Success("Status pengumuman berhasil diperbarui"))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    fun deleteAnnouncement(announcementId: String): Flow<Result<String>> = flow {
+        emit(Result.Loading)
+        try {
+            requireAuthenticatedUserId()
+            supabase.postgrest.from(TABLE_ANNOUNCEMENTS).delete {
+                filter {
+                    eq("id", announcementId)
+                }
+            }
+            emit(Result.Success("Pengumuman berhasil dihapus"))
+        } catch (e: Exception) {
+            emit(Result.Error(parseErrorMessage(e)))
+        }
+    }.flowOn(Dispatchers.IO)
+
     private suspend fun uploadAttachment(
         bucketName: String,
         userId: String,
@@ -1699,6 +1849,29 @@ class SimbasRepository private constructor(
         @SerialName("receipt_url") val receiptUrl: String? = null
     )
 
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class CreateAnnouncementPayload(
+        @SerialName("title") val title: String,
+        @SerialName("content") val content: String,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("category") val category: String,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("is_pinned") val isPinned: Boolean,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("is_active") val isActive: Boolean,
+        @SerialName("created_by") val createdBy: String
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class UpdateAnnouncementStatusPayload(
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("is_pinned") val isPinned: Boolean,
+        @EncodeDefault(EncodeDefault.Mode.ALWAYS)
+        @SerialName("is_active") val isActive: Boolean
+    )
+
     companion object {
         private const val TABLE_PROFILES = "profiles"
         private const val TABLE_ATTENDANCES = "attendances"
@@ -1708,6 +1881,7 @@ class SimbasRepository private constructor(
         private const val TABLE_OVERTIMES = "overtimes"
         private const val TABLE_REIMBURSEMENTS = "reimbursements"
         private const val TABLE_PAYSLIPS = "payslips"
+        private const val TABLE_ANNOUNCEMENTS = "announcements"
         private const val TABLE_OFFICE_SETTINGS = "office_settings"
         private const val TABLE_USER_SETTINGS = "user_settings"
 

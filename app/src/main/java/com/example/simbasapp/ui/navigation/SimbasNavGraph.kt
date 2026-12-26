@@ -22,6 +22,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.simbasapp.data.model.UserModel
 import com.example.simbasapp.ui.ViewModelFactory
+import com.example.simbasapp.ui.announcement.AnnouncementListScreen
 import com.example.simbasapp.ui.approval.ApprovalDetailScreen
 import com.example.simbasapp.ui.approval.ApprovalListScreen
 import com.example.simbasapp.ui.approval.CorrectionApprovalDetailScreen
@@ -147,7 +148,17 @@ fun SimbasNavGraph(
                     },
                     onNavigateToHrPayrollIssue = {
                         navController.navigate(Screen.HrPayrollIssue.createRoute())
+                    },
+                    onNavigateToAnnouncements = {
+                        navController.navigate(Screen.Announcements.route)
                     }
+                )
+            }
+            composable(Screen.Announcements.route) {
+                AnnouncementListScreen(
+                    canManageAnnouncements = user.canApproveLeave,
+                    viewModel = viewModel(factory = factory),
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
             composable(Screen.EmployeeDirectory.route) {

@@ -2,6 +2,7 @@ package com.example.simbasapp
 
 import com.example.simbasapp.data.SimbasRepository
 import com.example.simbasapp.data.remote.response.TeamAttendanceItem
+import com.example.simbasapp.data.remote.response.announcementCategoryLabel
 import com.example.simbasapp.data.remote.response.summarizeTeamAttendance
 import com.example.simbasapp.utils.LocationUtils
 import com.example.simbasapp.utils.calculateEffectiveLeaveDays
@@ -156,5 +157,14 @@ class ExtensionsTest {
         assertEquals(125000L, calculateOvertimeEstimatedPay(150, 50000L))
         assertEquals("2 jam 30 mnt", formatDurationMinutes(150))
         assertEquals("2 jam", formatDurationMinutes(120))
+    }
+
+    @Test
+    fun announcementCategoryLabel_formatsCategoriesInIndonesian() {
+        assertEquals("Penting", announcementCategoryLabel("PENTING"))
+        assertEquals("Kebijakan HR", announcementCategoryLabel("HR_KEBIJAKAN"))
+        assertEquals("Acara", announcementCategoryLabel("ACARA"))
+        assertEquals("Umum", announcementCategoryLabel("UMUM"))
+        assertEquals("Umum", announcementCategoryLabel("other"))
     }
 }

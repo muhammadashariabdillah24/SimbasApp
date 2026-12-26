@@ -1,6 +1,5 @@
 package com.example.simbasapp.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -11,33 +10,65 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+/**
+ * Skema warna Material 3 Mode Terang (Light) sesuai Figma Design System SimbasApp.
+ */
+val SimbasLightColorScheme = lightColorScheme(
+    primary = SimbasPrimaryLight,
+    onPrimary = SimbasOnPrimaryLight,
+    primaryContainer = SimbasPrimaryContainerLight,
+    onPrimaryContainer = SimbasOnPrimaryContainerLight,
+    secondary = SimbasSecondaryLight,
+    onSecondary = SimbasOnSecondaryLight,
+    secondaryContainer = SimbasSecondaryContainerLight,
+    onSecondaryContainer = SimbasOnSecondaryContainerLight,
+    tertiary = SimbasTertiaryLight,
+    onTertiary = SimbasOnTertiaryLight,
+    tertiaryContainer = SimbasTertiaryContainerLight,
+    onTertiaryContainer = SimbasOnTertiaryContainerLight,
+    background = SimbasBackgroundLight,
+    onBackground = SimbasOnBackgroundLight,
+    surface = SimbasSurfaceLight,
+    onSurface = SimbasOnSurfaceLight,
+    surfaceVariant = SimbasSurfaceVariantLight,
+    onSurfaceVariant = SimbasOnSurfaceVariantLight,
+    outline = SimbasOutlineLight
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+/**
+ * Skema warna Material 3 Mode Gelap (Dark) sesuai Figma Design System SimbasApp.
+ */
+val SimbasDarkColorScheme = darkColorScheme(
+    primary = SimbasPrimaryDark,
+    onPrimary = SimbasOnPrimaryDark,
+    primaryContainer = SimbasPrimaryContainerDark,
+    onPrimaryContainer = SimbasOnPrimaryContainerDark,
+    secondary = SimbasSecondaryDark,
+    onSecondary = SimbasOnSecondaryDark,
+    secondaryContainer = SimbasSecondaryContainerDark,
+    onSecondaryContainer = SimbasOnSecondaryContainerDark,
+    tertiary = SimbasTertiaryDark,
+    onTertiary = SimbasOnTertiaryDark,
+    tertiaryContainer = SimbasTertiaryContainerDark,
+    onTertiaryContainer = SimbasOnTertiaryContainerDark,
+    background = SimbasBackgroundDark,
+    onBackground = SimbasOnBackgroundDark,
+    surface = SimbasSurfaceDark,
+    onSurface = SimbasOnSurfaceDark,
+    surfaceVariant = SimbasSurfaceVariantDark,
+    onSurfaceVariant = SimbasOnSurfaceVariantDark,
+    outline = SimbasOutlineDark
 )
 
+/**
+ * Tema utama aplikasi SimbasApp.
+ * Parameter [dynamicColor] disetel `false` secara default agar warna identitas
+ * SimbasApp tetap konsisten di semua perangkat Android.
+ */
 @Composable
 fun SimbasAppTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -45,9 +76,8 @@ fun SimbasAppTheme(
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+        darkTheme -> SimbasDarkColorScheme
+        else -> SimbasLightColorScheme
     }
 
     MaterialTheme(

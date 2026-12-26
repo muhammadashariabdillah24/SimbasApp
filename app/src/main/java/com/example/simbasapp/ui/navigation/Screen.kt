@@ -43,4 +43,5 @@ sealed class Screen(val route: String) {
         fun createRoute(employeeId: String = "") =
             if (employeeId.isBlank()) "hr_payroll_issue" else "hr_payroll_issue?employeeId=$employeeId"
     }
+    data object Announcements : Screen("announcements")
 }

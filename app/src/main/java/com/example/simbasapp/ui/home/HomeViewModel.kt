@@ -5,13 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.simbasapp.data.Result
 import com.example.simbasapp.data.SimbasRepository
 import com.example.simbasapp.data.model.AppSettings
+import com.example.simbasapp.data.remote.response.AnnouncementItem
 import com.example.simbasapp.data.remote.response.AttendanceItem
 import com.example.simbasapp.data.remote.response.HolidayItem
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -22,11 +21,6 @@ import java.util.TimeZone
 class HomeViewModel(private val repository: SimbasRepository) : ViewModel() {
 
     val appSettings: StateFlow<AppSettings> = repository.getAppSettings()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = AppSettings()
-        )
 
     private val _todayAttendance = MutableStateFlow<Result<AttendanceItem?>>(Result.Loading)
     val todayAttendance: StateFlow<Result<AttendanceItem?>> = _todayAttendance
@@ -49,6 +43,9 @@ class HomeViewModel(private val repository: SimbasRepository) : ViewModel() {
     private val _todayHoliday = MutableStateFlow<HolidayItem?>(null)
     val todayHoliday: StateFlow<HolidayItem?> = _todayHoliday
 
+    private val _announcementsState = MutableStateFlow<Result<List<AnnouncementItem>>>(Result.Loading)
+    val announcementsState: StateFlow<Result<List<AnnouncementItem>>> = _announcementsState
+
     init {
         refresh(manual = false)
     }
@@ -61,10 +58,19 @@ class HomeViewModel(private val repository: SimbasRepository) : ViewModel() {
                     launch { repository.refreshAppSettings() }
                     launch { fetchTodayAttendance() }
                     launch { fetchTodayHoliday() }
+                    launch { fetchAnnouncements() }
                     launch { fetchHistory(_selectedMonthKey.value) }
                 }
             } finally {
                 if (manual) _isRefreshing.value = false
+            }
+        }
+    }
+
+    private suspend fun fetchAnnouncements() {
+        repository.getActiveAnnouncements(limitCount = 5).collect { result ->
+            if (result !is Result.Loading || _announcementsState.value !is Result.Success) {
+                _announcementsState.value = result
             }
         }
     }
@@ -146,4 +152,88 @@ class HomeViewModel(private val repository: SimbasRepository) : ViewModel() {
     fun resetSubmitState() {
         _submitState.value = null
     }
+}
+
+internal data class AttendanceActionState(
+    val canClockIn: Boolean,
+    val canClockOut: Boolean,
+    val statusMessage: String,
+    val isReady: Boolean
+)
+
+internal fun resolveAttendanceActionState(
+    isSubmitting: Boolean,
+    isFetchingLocation: Boolean,
+    hasSelfie: Boolean,
+    hasLocation: Boolean,
+    geofenceEnabled: Boolean,
+    isWithinOfficeRadius: Boolean,
+    officeRadiusMeters: Int,
+    isTodayLoaded: Boolean,
+    hasClockedIn: Boolean,
+    hasClockedOut: Boolean
+): AttendanceActionState {
+    if (isTodayLoaded && hasClockedIn && hasClockedOut) {
+        return AttendanceActionState(
+            canClockIn = false,
+            canClockOut = false,
+            statusMessage = "Absensi masuk dan pulang hari ini sudah selesai.",
+            isReady = true
+        )
+    }
+    if (isSubmitting) {
+        return AttendanceActionState(
+            canClockIn = false,
+            canClockOut = false,
+            statusMessage = "Mengirim data absensi...",
+            isReady = false
+        )
+    }
+    if (!hasSelfie) {
+        val message = if (isTodayLoaded && hasClockedIn) {
+            "Ambil foto selfie terlebih dahulu untuk mengaktifkan tombol Absen Pulang."
+        } else {
+            "Ambil foto selfie terlebih dahulu untuk mengaktifkan tombol Absen Masuk."
+        }
+        return AttendanceActionState(
+            canClockIn = false,
+            canClockOut = false,
+            statusMessage = message,
+            isReady = false
+        )
+    }
+    if (!hasLocation) {
+        return AttendanceActionState(
+            canClockIn = false,
+            canClockOut = false,
+            statusMessage = if (isFetchingLocation) {
+                "Sedang mendeteksi koordinat GPS..."
+            } else {
+                "Koordinat GPS belum tersedia. Ketuk 'Ambil Ulang GPS' untuk mengaktifkan tombol absen."
+            },
+            isReady = false
+        )
+    }
+    if (geofenceEnabled && !isWithinOfficeRadius) {
+        return AttendanceActionState(
+            canClockIn = false,
+            canClockOut = false,
+            statusMessage = "Anda berada di luar radius kantor (maks $officeRadiusMeters m). Dekati kantor atau aktifkan Mode WFA.",
+            isReady = false
+        )
+    }
+
+    val canClockIn = !isTodayLoaded || !hasClockedIn
+    val canClockOut = !isTodayLoaded || (hasClockedIn && !hasClockedOut)
+    val message = when {
+        !isTodayLoaded -> "Selfie & lokasi siap. Silakan ketuk Absen Masuk atau Absen Pulang."
+        !hasClockedIn -> "Selfie & lokasi siap. Ketuk Absen Masuk untuk mencatat kehadiran."
+        else -> "Selfie & lokasi siap. Ketuk Absen Pulang untuk mencatat kepulangan."
+    }
+    return AttendanceActionState(
+        canClockIn = canClockIn,
+        canClockOut = canClockOut,
+        statusMessage = message,
+        isReady = true
+    )
 }

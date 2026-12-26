@@ -9,12 +9,14 @@ import android.location.Geocoder
 import android.location.Location
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -42,27 +44,51 @@ object LocationUtils {
         if (!hasLocationPermission(context)) return null
 
         val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
-        val cancellationTokenSource = CancellationTokenSource()
+        return requestFreshLocation(fusedLocationClient, Priority.PRIORITY_HIGH_ACCURACY, 8_000L)
+            ?: getLastKnownLocation(fusedLocationClient)
+            ?: requestFreshLocation(fusedLocationClient, Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5_000L)
+    }
 
-        return suspendCancellableCoroutine { continuation ->
-            fusedLocationClient.getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY,
-                cancellationTokenSource.token
-            ).addOnSuccessListener { location ->
-                if (location != null) {
-                    continuation.resume(location)
-                } else {
-                    fusedLocationClient.lastLocation
-                        .addOnSuccessListener { lastLoc -> continuation.resume(lastLoc) }
-                        .addOnFailureListener { continuation.resume(null) }
+    @SuppressLint("MissingPermission")
+    private suspend fun requestFreshLocation(
+        fusedLocationClient: FusedLocationProviderClient,
+        priority: Int,
+        timeoutMs: Long
+    ): Location? = withTimeoutOrNull(timeoutMs) {
+        val cancellationTokenSource = CancellationTokenSource()
+        suspendCancellableCoroutine { continuation ->
+            fusedLocationClient.getCurrentLocation(priority, cancellationTokenSource.token)
+                .addOnSuccessListener { location ->
+                    if (continuation.isActive) continuation.resume(location)
                 }
-            }.addOnFailureListener {
-                continuation.resume(null)
-            }
+                .addOnFailureListener {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+                .addOnCanceledListener {
+                    if (continuation.isActive) continuation.resume(null)
+                }
 
             continuation.invokeOnCancellation {
                 cancellationTokenSource.cancel()
             }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun getLastKnownLocation(
+        fusedLocationClient: FusedLocationProviderClient
+    ): Location? = withTimeoutOrNull(3_000L) {
+        suspendCancellableCoroutine { continuation ->
+            fusedLocationClient.lastLocation
+                .addOnSuccessListener { location ->
+                    if (continuation.isActive) continuation.resume(location)
+                }
+                .addOnFailureListener {
+                    if (continuation.isActive) continuation.resume(null)
+                }
+                .addOnCanceledListener {
+                    if (continuation.isActive) continuation.resume(null)
+                }
         }
     }
 
@@ -91,15 +117,28 @@ object LocationUtils {
         val geocoder = Geocoder(context, localeID)
 
         val addresses: List<Address>? = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                suspendCancellableCoroutine { cont ->
-                    geocoder.getFromLocation(latitude, longitude, 1) { list ->
-                        cont.resume(list)
+            withTimeoutOrNull(4_000L) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocation(
+                            latitude,
+                            longitude,
+                            1,
+                            object : Geocoder.GeocodeListener {
+                                override fun onGeocode(addresses: MutableList<Address>) {
+                                    if (cont.isActive) cont.resume(addresses)
+                                }
+
+                                override fun onError(errorMessage: String?) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            }
+                        )
                     }
+                } else {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocation(latitude, longitude, 1)
                 }
-            } else {
-                @Suppress("DEPRECATION")
-                geocoder.getFromLocation(latitude, longitude, 1)
             }
         } catch (_: Exception) {
             null

@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -22,11 +24,16 @@ import com.example.simbasapp.data.remote.response.LeaveItem
 import com.example.simbasapp.data.remote.response.OvertimeItem
 import com.example.simbasapp.data.remote.response.ReimbursementItem
 import com.example.simbasapp.ui.claim.reimbursementCategoryLabel
+import com.example.simbasapp.ui.components.EmptyStateCard
 import com.example.simbasapp.ui.components.ErrorView
 import com.example.simbasapp.ui.components.LoadingIndicator
+import com.example.simbasapp.ui.components.ProfileAvatar
+import com.example.simbasapp.ui.components.RoleBadge
 import com.example.simbasapp.ui.components.StatusBadge
 import com.example.simbasapp.ui.correction.correctionTimeSummary
 import com.example.simbasapp.ui.correction.correctionTypeLabel
+import com.example.simbasapp.ui.theme.StatusErrorContainer
+import com.example.simbasapp.ui.theme.StatusErrorRed
 import com.example.simbasapp.utils.formatDurationMinutes
 import com.example.simbasapp.utils.toFormattedDate
 import com.example.simbasapp.utils.toFormattedDateTime
@@ -102,27 +109,39 @@ fun ApprovalListScreen(
         }
         AlertDialog(
             onDismissRequest = { rejectTarget = null },
-            title = { Text(dialogTitle) },
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = dialogTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 OutlinedTextField(
                     value = rejectNote,
                     onValueChange = { rejectNote = it },
                     label = { Text("Alasan penolakan") },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    when (val target = rejectTarget) {
-                        is PendingRejectTarget.Leave -> viewModel.decideLeave(target.item.id, "REJECTED", rejectNote)
-                        is PendingRejectTarget.Correction -> viewModel.decideCorrection(target.item.id, "REJECTED", rejectNote)
-                        is PendingRejectTarget.Overtime -> viewModel.decideOvertime(target.item.id, "REJECTED", rejectNote)
-                        is PendingRejectTarget.Reimbursement -> viewModel.decideReimbursement(target.item.id, "REJECTED", rejectNote)
-                        null -> Unit
-                    }
-                    rejectNote = ""
-                    rejectTarget = null
-                }) {
+                Button(
+                    onClick = {
+                        when (val target = rejectTarget) {
+                            is PendingRejectTarget.Leave -> viewModel.decideLeave(target.item.id, "REJECTED", rejectNote)
+                            is PendingRejectTarget.Correction -> viewModel.decideCorrection(target.item.id, "REJECTED", rejectNote)
+                            is PendingRejectTarget.Overtime -> viewModel.decideOvertime(target.item.id, "REJECTED", rejectNote)
+                            is PendingRejectTarget.Reimbursement -> viewModel.decideReimbursement(target.item.id, "REJECTED", rejectNote)
+                            null -> Unit
+                        }
+                        rejectNote = ""
+                        rejectTarget = null
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusErrorRed)
+                ) {
                     Text("Tolak")
                 }
             },
@@ -145,7 +164,19 @@ fun ApprovalListScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Approval")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Pusat Approval",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (userRole.isNotBlank()) {
+                                RoleBadge(role = userRole)
+                            }
+                        }
                         if (approvalSubtitle != null) {
                             Text(
                                 text = approvalSubtitle,
@@ -176,10 +207,22 @@ fun ApprovalListScreen(
                 edgePadding = 12.dp
             ) {
                 ApprovalCategory.entries.forEach { category ->
+                    val count = when (category) {
+                        ApprovalCategory.LEAVES -> (approvalsState as? Result.Success)?.data?.size
+                        ApprovalCategory.CORRECTIONS -> (correctionApprovalsState as? Result.Success)?.data?.size
+                        ApprovalCategory.OVERTIMES -> (overtimeApprovalsState as? Result.Success)?.data?.size
+                        ApprovalCategory.REIMBURSEMENTS -> (reimbursementApprovalsState as? Result.Success)?.data?.size
+                    }
+                    val tabTitle = if (count != null && count > 0) "${category.label} ($count)" else category.label
                     Tab(
                         selected = selectedCategory == category,
                         onClick = { viewModel.selectCategory(category) },
-                        text = { Text(category.label) }
+                        text = {
+                            Text(
+                                text = tabTitle,
+                                fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
                     )
                 }
             }
@@ -371,9 +414,10 @@ private fun EmptyApprovalList(text: String) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         item {
-            Text(
-                text = text,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            EmptyStateCard(
+                icon = Icons.Default.Inbox,
+                title = "Daftar Kosong",
+                description = text
             )
         }
     }
@@ -388,19 +432,33 @@ private fun LeaveApprovalCard(
 ) {
     ElevatedCard(
         onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ProfileAvatar(
+                    name = item.employeeName,
+                    avatarUrl = null,
+                    size = 40.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.employeeName, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = item.employeeName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         text = "${item.department} • ${item.leaveType.replace("_", " ")}",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Row(
@@ -415,15 +473,23 @@ private fun LeaveApprovalCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Tanggal: ${item.startDate.toFormattedDate()} - ${item.endDate.toFormattedDate()}",
-                style = MaterialTheme.typography.bodySmall
-            )
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Tanggal: ${item.startDate.toFormattedDate()} – ${item.endDate.toFormattedDate()}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
             Text(text = item.reason, style = MaterialTheme.typography.bodyMedium)
 
             if (!item.reviewedAt.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Diproses: ${item.reviewedAt.toFormattedDateTime()}",
                     style = MaterialTheme.typography.labelSmall,
@@ -431,31 +497,40 @@ private fun LeaveApprovalCard(
                 )
             }
             if (!item.rejectionNote.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Catatan Penolakan: ${item.rejectionNote}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusErrorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Catatan Penolakan: ${item.rejectionNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusErrorRed,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
 
             if (item.status.equals("PENDING", ignoreCase = true)) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
                         onClick = onReject,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusErrorRed),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Reject")
+                        Text("Tolak")
                     }
                     Button(
                         onClick = onApprove,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Approve")
+                        Text("Setujui")
                     }
                 }
             }
@@ -472,19 +547,33 @@ private fun CorrectionApprovalCard(
 ) {
     ElevatedCard(
         onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ProfileAvatar(
+                    name = item.employeeName,
+                    avatarUrl = null,
+                    size = 40.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.employeeName, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = item.employeeName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     Text(
                         text = "${item.department} • ${correctionTypeLabel(item.correctionType)}",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Row(
@@ -499,21 +588,32 @@ private fun CorrectionApprovalCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Tanggal Absen: ${item.targetDate.toFormattedDate()}",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Text(
-                text = correctionTimeSummary(item.requestedClockIn, item.requestedClockOut),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(modifier = Modifier.height(4.dp))
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Tanggal Absen: ${item.targetDate.toFormattedDate()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = correctionTimeSummary(item.requestedClockIn, item.requestedClockOut),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             Text(text = item.reason, style = MaterialTheme.typography.bodyMedium)
 
             if (!item.reviewedAt.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Diproses: ${item.reviewedAt.toFormattedDateTime()}",
                     style = MaterialTheme.typography.labelSmall,
@@ -521,31 +621,40 @@ private fun CorrectionApprovalCard(
                 )
             }
             if (!item.rejectionNote.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Catatan Penolakan: ${item.rejectionNote}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusErrorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Catatan Penolakan: ${item.rejectionNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusErrorRed,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
 
             if (item.status.equals("PENDING", ignoreCase = true)) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
                         onClick = onReject,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusErrorRed),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Reject")
+                        Text("Tolak")
                     }
                     Button(
                         onClick = onApprove,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Approve")
+                        Text("Setujui")
                     }
                 }
             }
@@ -613,17 +722,34 @@ private fun ApprovalClaimCard(
 ) {
     ElevatedCard(
         onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ProfileAvatar(
+                    name = title,
+                    avatarUrl = null,
+                    size = 40.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.Bold)
-                    Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -637,19 +763,33 @@ private fun ApprovalClaimCard(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = metaLine, style = MaterialTheme.typography.bodySmall)
-            Text(
-                text = amountLine,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Spacer(modifier = Modifier.height(4.dp))
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = amountLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
             Text(text = description, style = MaterialTheme.typography.bodyMedium)
 
             if (!reviewedAt.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "Diproses: ${reviewedAt.toFormattedDateTime()}",
                     style = MaterialTheme.typography.labelSmall,
@@ -657,25 +797,40 @@ private fun ApprovalClaimCard(
                 )
             }
             if (!rejectionNote.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Catatan Penolakan: $rejectionNote",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusErrorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Catatan Penolakan: $rejectionNote",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusErrorRed,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
             }
 
             if (status.equals("PENDING", ignoreCase = true)) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) {
-                        Text("Reject")
+                    OutlinedButton(
+                        onClick = onReject,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StatusErrorRed),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Tolak")
                     }
-                    Button(onClick = onApprove, modifier = Modifier.weight(1f)) {
-                        Text("Approve")
+                    Button(
+                        onClick = onApprove,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Setujui")
                     }
                 }
             }

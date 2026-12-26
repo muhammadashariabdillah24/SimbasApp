@@ -5,40 +5,54 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.simbasapp.data.Result
 import com.example.simbasapp.data.model.UserModel
+import com.example.simbasapp.data.remote.response.AnnouncementItem
 import com.example.simbasapp.data.remote.response.AttendanceItem
+import com.example.simbasapp.ui.announcement.AnnouncementCategoryChip
+import com.example.simbasapp.ui.announcement.AnnouncementDetailDialog
 import com.example.simbasapp.ui.components.ProfileAvatar
+import com.example.simbasapp.ui.components.RoleBadge
+import com.example.simbasapp.ui.components.SectionHeader
 import com.example.simbasapp.ui.components.StatusBadge
+import com.example.simbasapp.ui.theme.HrAdminPurpleAccent
+import com.example.simbasapp.ui.theme.HrAdminPurpleContainer
+import com.example.simbasapp.ui.theme.StatusSuccessGreen
 import com.example.simbasapp.utils.LocationUtils
 import com.example.simbasapp.utils.deleteCachedCameraImage
 import com.example.simbasapp.utils.getImageUri
@@ -62,7 +76,8 @@ fun HomeScreen(
     onNavigateToHolidayCalendar: () -> Unit = {},
     onNavigateToClaimList: () -> Unit = {},
     onNavigateToEmployeeDirectory: () -> Unit = {},
-    onNavigateToHrPayrollIssue: () -> Unit = {}
+    onNavigateToHrPayrollIssue: () -> Unit = {},
+    onNavigateToAnnouncements: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -70,6 +85,7 @@ fun HomeScreen(
     val appSettings by viewModel.appSettings.collectAsState()
     val todayState by viewModel.todayAttendance.collectAsState()
     val todayHoliday by viewModel.todayHoliday.collectAsState()
+    val announcementsState by viewModel.announcementsState.collectAsState()
     val historyState by viewModel.historyState.collectAsState()
     val selectedMonthKey by viewModel.selectedMonthKey.collectAsState()
     val submitState by viewModel.submitState.collectAsState()
@@ -78,21 +94,58 @@ fun HomeScreen(
     val monthOptions = remember { getRecentMonthOptions(count = 6) }
     val isHr = remember(user.role) { user.role.equals("HR", ignoreCase = true) }
 
-    var tempUri by remember { mutableStateOf<Uri?>(null) }
-    var capturedUri by remember { mutableStateOf<Uri?>(null) }
-    var latitude by remember { mutableStateOf<Double?>(null) }
-    var longitude by remember { mutableStateOf<Double?>(null) }
-    var addressName by remember { mutableStateOf<String?>(null) }
+    var selectedAnnouncement by remember { mutableStateOf<AnnouncementItem?>(null) }
+
+    var tempUriString by rememberSaveable(user.userId) { mutableStateOf<String?>(null) }
+    var capturedUriString by rememberSaveable(user.userId) { mutableStateOf<String?>(null) }
+    var latitude by rememberSaveable(user.userId) { mutableStateOf<Double?>(null) }
+    var longitude by rememberSaveable(user.userId) { mutableStateOf<Double?>(null) }
+    var addressName by rememberSaveable(user.userId) { mutableStateOf<String?>(null) }
     var isFetchingLoc by remember { mutableStateOf(false) }
     var isPreparingPhoto by remember { mutableStateOf(false) }
 
+    val tempUri = remember(tempUriString) { tempUriString?.let(Uri::parse) }
+    val capturedUri = remember(capturedUriString) { capturedUriString?.let(Uri::parse) }
+
+    val fetchCurrentGps: (Boolean) -> Unit = { showErrorToast ->
+        if (!isFetchingLoc) {
+            scope.launch {
+                isFetchingLoc = true
+                val loc = try {
+                    LocationUtils.getCurrentLocation(context)
+                } finally {
+                    isFetchingLoc = false
+                }
+                if (loc != null) {
+                    latitude = loc.latitude
+                    longitude = loc.longitude
+                    scope.launch {
+                        LocationUtils.getAddressName(context, loc.latitude, loc.longitude)?.let { name ->
+                            addressName = name
+                        }
+                    }
+                } else if (showErrorToast) {
+                    Toast.makeText(
+                        context,
+                        "Lokasi GPS belum didapat. Pastikan GPS aktif lalu ketuk 'Ambil Ulang GPS'.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     LaunchedEffect(user.userId) {
         viewModel.refresh(manual = false)
+        if (LocationUtils.hasLocationPermission(context) && (latitude == null || longitude == null)) {
+            fetchCurrentGps(false)
+        }
     }
 
     val greeting = remember { getIndonesianGreeting() }
     val todayDateLabel = remember { getTodayHeaderDate() }
 
+    // Menghitung jarak koordinat pengguna ke titik kantor berdasarkan pengaturan geofence
     val distanceMeters = remember(latitude, longitude, appSettings.officeLatitude, appSettings.officeLongitude) {
         val lat = latitude
         val lon = longitude
@@ -111,20 +164,38 @@ fun HomeScreen(
         distanceMeters != null && LocationUtils.isWithinRadius(distanceMeters, appSettings.officeRadiusMeters)
     }
 
+    val locationOnlyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val locGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (locGranted) {
+            fetchCurrentGps(true)
+        } else {
+            Toast.makeText(context, "Izin lokasi diperlukan untuk mendeteksi GPS", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Launcher kamera untuk pengambilan foto selfie absensi
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success) {
-            if (capturedUri != null && capturedUri != tempUri) {
+        val pendingUri = tempUri
+        if (success && pendingUri != null) {
+            if (capturedUri != null && capturedUri != pendingUri) {
                 deleteCachedCameraImage(context, capturedUri)
             }
-            capturedUri = tempUri
+            capturedUriString = pendingUri.toString()
+            if (LocationUtils.hasLocationPermission(context) && (latitude == null || longitude == null)) {
+                fetchCurrentGps(true)
+            }
         } else {
-            deleteCachedCameraImage(context, tempUri)
+            deleteCachedCameraImage(context, pendingUri)
         }
-        tempUri = null
+        tempUriString = null
     }
 
+    // Launcher izin kamera & lokasi GPS secara bersamaan
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -132,35 +203,27 @@ fun HomeScreen(
         val locGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
 
-        if (locGranted) {
-            scope.launch {
-                isFetchingLoc = true
-                val loc = LocationUtils.getCurrentLocation(context)
-                latitude = loc?.latitude
-                longitude = loc?.longitude
-                addressName = if (loc != null) {
-                    LocationUtils.getAddressName(context, loc.latitude, loc.longitude)
-                } else {
-                    null
-                }
-                isFetchingLoc = false
-            }
+        if (locGranted && (latitude == null || longitude == null)) {
+            fetchCurrentGps(false)
+        } else if (!locGranted && cameraGranted) {
+            Toast.makeText(context, "Izin lokasi diperlukan agar GPS terdeteksi untuk absensi", Toast.LENGTH_SHORT).show()
         }
         if (cameraGranted) {
             val uri = getImageUri(context)
-            tempUri = uri
+            tempUriString = uri.toString()
             cameraLauncher.launch(uri)
         } else {
             Toast.makeText(context, "Izin kamera & lokasi diperlukan untuk absensi", Toast.LENGTH_SHORT).show()
         }
     }
 
+    // Observasi status pengiriman absensi masuk/pulang
     LaunchedEffect(submitState) {
         when (val state = submitState) {
             is Result.Success -> {
                 Toast.makeText(context, state.data, Toast.LENGTH_SHORT).show()
                 deleteCachedCameraImage(context, capturedUri)
-                capturedUri = null
+                capturedUriString = null
                 viewModel.resetSubmitState()
             }
             is Result.Error -> {
@@ -169,6 +232,13 @@ fun HomeScreen(
             }
             else -> Unit
         }
+    }
+
+    selectedAnnouncement?.let { item ->
+        AnnouncementDetailDialog(
+            announcement = item,
+            onDismiss = { selectedAnnouncement = null }
+        )
     }
 
     Scaffold(
@@ -213,9 +283,10 @@ fun HomeScreen(
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Bagian Profil & Ucapan Selamat Pagi/Siang/Sore/Malam
+                // 1. Kartu Profil & Ucapan Selamat Pagi/Siang/Sore/Malam (Figma Hero Card)
                 item {
                     Card(
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -243,20 +314,36 @@ fun HomeScreen(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
-                                Text(
-                                    text = "${user.department} • ${user.role}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.1f)
+                                    ) {
+                                        Text(
+                                            text = user.department,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    RoleBadge(role = user.role)
+                                }
                             }
                         }
                     }
                 }
 
+                // 2. Kartu Dashboard Kehadiran Tim (Khusus Manager & HR)
                 if (user.canApproveLeave) {
                     item {
                         ElevatedCard(
                             onClick = onNavigateToTeamAttendance,
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -266,11 +353,19 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Groups,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Groups,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Dashboard Kehadiran Tim",
@@ -293,11 +388,19 @@ fun HomeScreen(
                     }
                 }
 
+                // 3. Kartu Modul Khusus HR Admin dengan Aksen Ungu Figma
                 if (isHr) {
                     item {
                         ElevatedCard(
                             onClick = onNavigateToEmployeeDirectory,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = 1.dp,
+                                    color = HrAdminPurpleAccent.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -306,11 +409,26 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Badge,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(HrAdminPurpleAccent)
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(HrAdminPurpleContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Badge,
+                                        contentDescription = null,
+                                        tint = HrAdminPurpleAccent
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Direktori & Data Karyawan (HR)",
@@ -335,7 +453,14 @@ fun HomeScreen(
                     item {
                         ElevatedCard(
                             onClick = onNavigateToHrPayrollIssue,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = 1.dp,
+                                    color = HrAdminPurpleAccent.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -344,11 +469,26 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Payments,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(HrAdminPurpleAccent)
                                 )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(HrAdminPurpleContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Payments,
+                                        contentDescription = null,
+                                        tint = HrAdminPurpleAccent
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Penerbitan Slip Gaji (Payroll HR)",
@@ -371,85 +511,93 @@ fun HomeScreen(
                     }
                 }
 
+                // 4. Grid 2-Kolom Menu Cepat (Koreksi Absen & Lembur & Klaim)
                 item {
-                    ElevatedCard(
-                        onClick = onNavigateToCorrectionList,
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ElevatedCard(
+                            onClick = onNavigateToCorrectionList,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.EditCalendar,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EditCalendar,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Text(
-                                    text = "Koreksi Absensi",
+                                    text = "Koreksi Absen",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Ajukan perbaikan jam masuk/pulang jika lupa absen atau kendala GPS",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Perbaikan jam masuk/pulang",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Buka Koreksi Absensi",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
-                    }
-                }
 
-                item {
-                    ElevatedCard(
-                        onClick = onNavigateToClaimList,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ElevatedCard(
+                            onClick = onNavigateToClaimList,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ReceiptLong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 Text(
-                                    text = "Lembur & Reimbursement",
+                                    text = "Lembur & Klaim",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "Ajukan jam lembur & klaim biaya operasional ke slip gaji",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Otomatis masuk slip gaji",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "Buka Lembur & Reimbursement",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
 
+                // 5. Kartu Kalender Hari Libur
                 item {
                     ElevatedCard(
                         onClick = onNavigateToHolidayCalendar,
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -459,11 +607,19 @@ fun HomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Kalender Hari Libur",
@@ -485,9 +641,11 @@ fun HomeScreen(
                     }
                 }
 
+                // Banner Informasi Jika Hari Ini Libur / Cuti Bersama
                 todayHoliday?.let { holiday ->
                     item {
                         Card(
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.tertiaryContainer
                             ),
@@ -523,9 +681,131 @@ fun HomeScreen(
                     }
                 }
 
-                // Ringkasan Kehadiran Hari Ini
+                // 5b. Pengumuman Perusahaan
                 item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Pengumuman Perusahaan",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        TextButton(onClick = onNavigateToAnnouncements) {
+                            Text(if (user.canApproveLeave) "Kelola" else "Lihat Semua")
+                        }
+                    }
+                }
+
+                when (val annState = announcementsState) {
+                    is Result.Loading -> item {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    is Result.Error -> item {
+                        Text(
+                            text = annState.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    is Result.Success -> {
+                        val announcements = annState.data
+                        if (announcements.isEmpty()) {
+                            item {
+                                ElevatedCard(
+                                    onClick = onNavigateToAnnouncements,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (user.canApproveLeave) {
+                                            "Belum ada pengumuman aktif. Ketuk untuk membuat pengumuman perusahaan."
+                                        } else {
+                                            "Belum ada pengumuman perusahaan terbaru."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(announcements.take(3), key = { it.id }) { announcement ->
+                                ElevatedCard(
+                                    onClick = { selectedAnnouncement = announcement },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                AnnouncementCategoryChip(category = announcement.category)
+                                                if (announcement.isPinned) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.PushPin,
+                                                        contentDescription = "Disematkan",
+                                                        tint = HrAdminPurpleAccent,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (announcement.authorName.isNotBlank()) {
+                                                Text(
+                                                    text = announcement.authorName,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = announcement.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = announcement.content,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 6. Ringkasan Kehadiran Hari Ini
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -592,9 +872,12 @@ fun HomeScreen(
                     }
                 }
 
-                // Kartu Absensi Kehadiran (Selfie + GPS + Geofencing)
+                // 7. Kartu Absensi Kehadiran (Selfie + GPS + Geofencing)
                 item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -664,7 +947,7 @@ fun HomeScreen(
                                             MaterialTheme.colorScheme.primary
                                     isWithinOfficeRadius ->
                                         "Dalam radius ${appSettings.officeName} (${roundedDistance} m / maks ${maxRadius} m)" to
-                                            Color(0xFF2E7D32)
+                                            StatusSuccessGreen
                                     else ->
                                         "Di luar radius ${appSettings.officeName} (${roundedDistance} m, maks ${maxRadius} m)" to
                                             MaterialTheme.colorScheme.error
@@ -677,7 +960,31 @@ fun HomeScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            TextButton(
+                                onClick = {
+                                    if (LocationUtils.hasLocationPermission(context)) {
+                                        fetchCurrentGps(true)
+                                    } else {
+                                        locationOnlyLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                },
+                                enabled = !isFetchingLoc
+                            ) {
+                                Text(
+                                    if (isFetchingLoc) "Mengambil GPS..."
+                                    else if (latitude == null || longitude == null) "Ambil Ulang GPS"
+                                    else "Perbarui Lokasi GPS"
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
 
                             OutlinedButton(
                                 onClick = {
@@ -696,15 +1003,36 @@ fun HomeScreen(
                                 Text(if (capturedUri == null) "Ambil Selfie & Lokasi GPS" else "Ulangi Foto Selfie")
                             }
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
 
                             val isSubmitting = submitState is Result.Loading || isPreparingPhoto
                             val geofenceAllowed = !appSettings.geofenceEnabled || isWithinOfficeRadius
-                            val canSubmit = !isSubmitting &&
-                                capturedUri != null &&
-                                latitude != null &&
-                                longitude != null &&
-                                geofenceAllowed
+                            val todaySuccess = todayState as? Result.Success
+                            val actionState = resolveAttendanceActionState(
+                                isSubmitting = isSubmitting,
+                                isFetchingLocation = isFetchingLoc,
+                                hasSelfie = capturedUri != null,
+                                hasLocation = latitude != null && longitude != null,
+                                geofenceEnabled = appSettings.geofenceEnabled,
+                                isWithinOfficeRadius = isWithinOfficeRadius,
+                                officeRadiusMeters = appSettings.officeRadiusMeters.roundToInt(),
+                                isTodayLoaded = todaySuccess != null,
+                                hasClockedIn = todaySuccess?.data?.clockIn != null,
+                                hasClockedOut = todaySuccess?.data?.clockOut != null
+                            )
+
+                            Text(
+                                text = actionState.statusMessage,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = when {
+                                    actionState.isReady -> StatusSuccessGreen
+                                    !geofenceAllowed && latitude != null -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                            )
 
                             val resolvedLocationName = remember(addressName, latitude, longitude, distanceMeters) {
                                 val lat = latitude
@@ -753,14 +1081,14 @@ fun HomeScreen(
                             ) {
                                 Button(
                                     onClick = { onSubmitAttendance("CLOCK_IN") },
-                                    enabled = canSubmit,
+                                    enabled = actionState.canClockIn,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text("Absen Masuk")
                                 }
                                 FilledTonalButton(
                                     onClick = { onSubmitAttendance("CLOCK_OUT") },
-                                    enabled = canSubmit,
+                                    enabled = actionState.canClockOut,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text("Absen Pulang")
@@ -770,12 +1098,11 @@ fun HomeScreen(
                     }
                 }
 
-                // Riwayat Absensi
+                // 8. Riwayat Absensi & Filter Bulan
                 item {
-                    Text(
-                        text = "Riwayat Absensi",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                    SectionHeader(
+                        title = "Riwayat Absensi",
+                        subtitle = "Ketuk kartu untuk melihat bukti foto & koordinat GPS",
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }
@@ -851,6 +1178,7 @@ private fun AttendanceHistoryCard(
 ) {
     ElevatedCard(
         onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(

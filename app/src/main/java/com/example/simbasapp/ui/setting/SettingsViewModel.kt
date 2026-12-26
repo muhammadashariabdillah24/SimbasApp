@@ -6,20 +6,13 @@ import com.example.simbasapp.data.Result
 import com.example.simbasapp.data.SimbasRepository
 import com.example.simbasapp.data.model.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
 class SettingsViewModel(private val repository: SimbasRepository) : ViewModel() {
 
     val appSettings: StateFlow<AppSettings> = repository.getAppSettings()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = AppSettings()
-        )
 
     private val _avatarUpdateState = MutableStateFlow<Result<String>?>(null)
     val avatarUpdateState: StateFlow<Result<String>?> = _avatarUpdateState
